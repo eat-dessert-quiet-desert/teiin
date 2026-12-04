@@ -13,7 +13,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-@WebMvcTest
+// 確かめたいのはエラーの返し方だけなので、他の controller（DB が要る）を読み込まない。
+@WebMvcTest(controllers = ApiExceptionHandlerTests.Failing.class)
 @Import(ApiExceptionHandlerTests.Failing.class)
 class ApiExceptionHandlerTests {
 

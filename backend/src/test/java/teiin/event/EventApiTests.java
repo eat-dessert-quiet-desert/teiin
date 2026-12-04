@@ -1,0 +1,194 @@
+package teiin.event;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import teiin.TestcontainersConfiguration;
+import tools.jackson.databind.json.JsonMapper;
+
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+class EventApiTests {
+
+    static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @Autowired
+    MockMvcTester mvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    EventStore store;
+
+    /** 土曜 14 時（日本時間）＝ 05:00 UTC。 */
+    static final String STARTS_AT = "2026-12-05T05:00:00Z";
+
+    static Map<String, Object> draft(UUID requestId) {
+        return Map.of("requestId", requestId, "title", "フットサル", "startsAt", STARTS_AT, "place", "市民体育館", "capacity", 8);
+    }
+
+    MvcTestResult post(Map<String, ?> body) {
+        return mvc.post()
+                .uri("/api/events")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JSON.writeValueAsString(body))
+                .exchange();
+    }
+
+    String createdId(Map<String, ?> body) {
+        var result = post(body);
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        return JSON.readTree(result.getResponse().getContentAsByteArray())
+                .get("id")
+                .asString();
+    }
+
+    int rowsFor(UUID requestId) {
+        return jdbc.sql("SELECT count(*) FROM event WHERE request_id = :r")
+                .param("r", requestId)
+                .query(Integer.class)
+                .single();
+    }
+
+    @Test
+    void 作ると参加表のリンクに載せるIDと中身が返り_そのIDで同じ中身を引ける() {
+        var result = post(draft(UUID.randomUUID()));
+        assertThat(result).hasStatus(HttpStatus.CREATED);
+        var json = assertThat(result).bodyJson();
+        json.extractingPath("$.title").isEqualTo("フットサル");
+        json.extractingPath("$.startsAt").isEqualTo(STARTS_AT);
+        json.extractingPath("$.place").isEqualTo("市民体育館");
+        json.extractingPath("$.capacity").isEqualTo(8);
+
+        String id = JSON.readTree(result.getResponse().getContentAsByteArray())
+                .get("id")
+                .asString();
+        assertThat(result.getResponse().getHeader("Location")).isEqualTo("/api/events/" + id);
+
+        var fetched = mvc.get().uri("/api/events/{id}", id).exchange();
+        assertThat(fetched).hasStatusOk();
+        assertThat(fetched).bodyJson().extractingPath("$.title").isEqualTo("フットサル");
+        assertThat(fetched).bodyJson().extractingPath("$.startsAt").isEqualTo(STARTS_AT);
+        assertThat(fetched).bodyJson().extractingPath("$.capacity").isEqualTo(8);
+    }
+
+    @Test
+    void IDは128ビットの乱数で_作るたびに違う() {
+        String a = createdId(draft(UUID.randomUUID()));
+        String b = createdId(draft(UUID.randomUUID()));
+        // 16 バイトを URL に載る Base64（パディング無し）にすると 22 文字。
+        assertThat(a).matches("[A-Za-z0-9_-]{22}");
+        assertThat(b).matches("[A-Za-z0-9_-]{22}").isNotEqualTo(a);
+    }
+
+    @Test
+    void 題と場所の前後の空白は落として持つ() {
+        var body = new HashMap<String, Object>(draft(UUID.randomUUID()));
+        body.put("title", "　フットサル ");
+        body.put("place", " 市民体育館　");
+        var result = post(body);
+        assertThat(result).bodyJson().extractingPath("$.title").isEqualTo("フットサル");
+        assertThat(result).bodyJson().extractingPath("$.place").isEqualTo("市民体育館");
+    }
+
+    @Test
+    void 同じ送信を二度受けても募集は1つで_同じIDを返す() {
+        UUID requestId = UUID.randomUUID();
+        String first = createdId(draft(requestId));
+        String second = createdId(draft(requestId));
+        assertThat(second).isEqualTo(first);
+        assertThat(rowsFor(requestId)).isEqualTo(1);
+    }
+
+    @Test
+    void 同じ送信が同時に届いても募集は1つ() throws Exception {
+        UUID requestId = UUID.randomUUID();
+        NewEvent same = new NewEvent(requestId, "フットサル", Instant.parse(STARTS_AT), "市民体育館", 8);
+        int senders = 8;
+        var ready = new CountDownLatch(senders);
+        var go = new CountDownLatch(1);
+        List<Future<Event>> results = new ArrayList<>();
+        try (var pool = Executors.newFixedThreadPool(senders)) {
+            for (int i = 0; i < senders; i++) {
+                results.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return store.create(same);
+                }));
+            }
+            ready.await();
+            go.countDown();
+            List<String> ids = new ArrayList<>();
+            for (var r : results) {
+                ids.add(r.get().id());
+            }
+            assertThat(ids).containsOnly(ids.getFirst());
+        }
+        assertThat(rowsFor(requestId)).isEqualTo(1);
+    }
+
+    static List<Map<String, Object>> badDrafts() {
+        var bad = new ArrayList<Map<String, Object>>();
+        for (var change : List.<Map.Entry<String, Object>>of(
+                Map.entry("title", " "),
+                Map.entry("title", "あ".repeat(101)),
+                Map.entry("place", ""),
+                Map.entry("place", "あ".repeat(101)),
+                Map.entry("capacity", 0),
+                Map.entry("capacity", 1000),
+                Map.entry("startsAt", "土曜の14時"))) {
+            var body = new HashMap<String, Object>(draft(UUID.randomUUID()));
+            body.put(change.getKey(), change.getValue());
+            bad.add(body);
+        }
+        for (String missing : List.of("requestId", "title", "startsAt", "place", "capacity")) {
+            var body = new HashMap<String, Object>(draft(UUID.randomUUID()));
+            body.remove(missing);
+            bad.add(body);
+        }
+        return bad;
+    }
+
+    @ParameterizedTest
+    @MethodSource("badDrafts")
+    void 入力が足りないか範囲の外なら400のProblemDetailで_募集を作らない(Map<String, Object> body) {
+        var result = post(body);
+        assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+        Object requestId = body.get("requestId");
+        if (requestId != null) {
+            assertThat(rowsFor(UUID.fromString(requestId.toString()))).isZero();
+        }
+    }
+
+    @Test
+    void 無いIDは404のProblemDetail() {
+        assertThat(mvc.get().uri("/api/events/{id}", "no-such-event"))
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .bodyJson()
+                .extractingPath("$.status")
+                .isEqualTo(404);
+    }
+}
