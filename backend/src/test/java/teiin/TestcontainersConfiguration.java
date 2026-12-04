@@ -10,8 +10,8 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 class TestcontainersConfiguration {
 
-    /** compose.yaml の db と同じ版にそろえる。 */
-    static final String POSTGRES_IMAGE = "postgres:18-alpine";
+    /** compose.yaml の db と同じ版にそろえる（ずれると tests/postgres-version.test.ts が落ちる）。 */
+    static final String POSTGRES_IMAGE = "postgres:19-alpine";
 
     @Bean
     @ServiceConnection
