@@ -43,7 +43,9 @@ fi
 main=$(wt_main_root "$cwd") || fail "${cwd} は git の作業ツリーではない"
 home=$(wt_home "$main")
 
-IFS='|' read -r kind number slug dir <<<"$(wt_parse_name "$name")"
+# 分けてから読む。`IFS='|' read … <<<"$(…)"` の形だと IFS がコマンド置換の中にも効く。
+parsed=$(wt_parse_name "$name")
+IFS='|' read -r kind number slug dir <<<"$parsed"
 [ -n "$dir" ] || fail "名前 '${name}' からディレクトリ名を作れない"
 path="$home/$dir"
 
