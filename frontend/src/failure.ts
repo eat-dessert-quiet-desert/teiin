@@ -1,0 +1,20 @@
+import { isRouteErrorResponse } from "react-router";
+import { ApiError } from "./api/client.ts";
+
+/**
+ * 画面で見せる失敗の種類。API の `title`・`detail` は開発者向けなのでそのまま出さず、状態コードからこれに寄せる。
+ *
+ * - `not-found`: URL の先が無い（画面のパスが無い・API が 404 か 410）。やり直しても変わらない
+ * - `offline`: API に届かなかった。電波が戻ればやり直せる
+ * - `broken`: それ以外（API の 5xx・想定していない応答）。やり直せば通るかもしれない
+ */
+export type Failure = "not-found" | "offline" | "broken";
+
+export function classify(error: unknown): Failure {
+  if (isRouteErrorResponse(error) && error.status === 404) return "not-found";
+  if (error instanceof ApiError) {
+    if (error.status === 0) return "offline";
+    if (error.status === 404 || error.status === 410) return "not-found";
+  }
+  return "broken";
+}

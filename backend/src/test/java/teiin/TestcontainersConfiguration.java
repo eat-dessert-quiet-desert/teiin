@@ -8,7 +8,7 @@ import org.testcontainers.utility.DockerImageName;
 
 /** テストは手元の db コンテナを使わず、毎回まっさらな PostgreSQL を立てる（worktree を並べても互いに触らない）。 */
 @TestConfiguration(proxyBeanMethods = false)
-class TestcontainersConfiguration {
+public class TestcontainersConfiguration {
 
     /** compose.yaml の db と同じ版にそろえる（ずれると tests/postgres-version.test.ts が落ちる）。 */
     static final String POSTGRES_IMAGE = "postgres:19-alpine";

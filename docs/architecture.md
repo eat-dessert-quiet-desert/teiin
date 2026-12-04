@@ -30,7 +30,8 @@
 | DB アクセス      | `JdbcClient` ＋素の SQL            | 中心になる「申込順を一意に記録し、先頭 N 人を参加確定とみなす」は、ウィンドウ関数・一意索引・条件付き更新で書くのが素直。JPA は SQL を隠し、同時更新の正しさをコードから読み取りにくくする                |
 | マイグレーション | Flyway                             | SQL のファイルをそのまま積む。API の起動時に流れるので、worktree ごとの database も起動するだけで揃う                                                                                                     |
 | DB               | PostgreSQL 19                      | 一意索引・部分索引・`timestamptz`・ウィンドウ関数がそろう。テスト（Testcontainers）と手元（compose）で同じ版を使う                                                                                        |
-| API の契約       | springdoc-openapi                  | コードから OpenAPI を出す（`/api/openapi.json`）。画面の型をここから作る（最初の機能の issue で入れる）                                                                                                   |
+| API の契約       | springdoc-openapi                  | コードから OpenAPI を出す（`/api/openapi.json`）。画面の型をここから作る（下の「画面と API のつなぎ方」）                                                                                                 |
+| エラーの形       | ProblemDetail（RFC 9457）          | Spring MVC が標準で持つ形。`ApiExceptionHandler` が、拾われなかった例外も含めてすべてこれで返す                                                                                                           |
 | null の扱い      | JSpecify ＋ NullAway               | Spring Framework 7 も同じ注釈で書かれている。null になりうる所を型で分け、コンパイルで落とす                                                                                                              |
 | 静的検査         | Error Prone・`-Werror`             | よくある間違いをコンパイルの時点で止める。警告を残さない                                                                                                                                                  |
 | 整形             | Spotless（palantir-java-format）   | 4 スペース・120 桁。手で揃えない                                                                                                                                                                          |
@@ -46,15 +47,55 @@
 
 ## 画面
 
-| 項目   | 選んだもの                         | 理由                                                                                                            |
-| ------ | ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 土台   | React 19 ＋ Vite 8（公式の雛形）   | 画面は SPA で足りる（検索エンジンに載せる必要が無い）。Next.js は API を Spring Boot が持つ構成では役割が重なる |
-| 型     | TypeScript 7（`tsc -b`）           | 公式の雛形どおり。Go 実装で型検査が速い                                                                         |
-| lint   | oxlint                             | 公式の雛形どおり。速く、React Hooks の規則も持つ                                                                |
-| 見た目 | Tailwind CSS 4                     | クラスで書き、独自の CSS を増やさない                                                                           |
-| テスト | Vitest ＋ Testing Library（jsdom） | Vite と設定を共有できる                                                                                         |
+| 項目   | 選んだもの                          | 理由                                                                                                            |
+| ------ | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 土台   | React 19 ＋ Vite 8（公式の雛形）    | 画面は SPA で足りる（検索エンジンに載せる必要が無い）。Next.js は API を Spring Boot が持つ構成では役割が重なる |
+| 型     | TypeScript 7（`tsc -b`）            | 公式の雛形どおり。Go 実装で型検査が速い                                                                         |
+| lint   | oxlint                              | 公式の雛形どおり。速く、React Hooks の規則も持つ                                                                |
+| 見た目 | Tailwind CSS 4                      | クラスで書き、独自の CSS を増やさない                                                                           |
+| テスト | Vitest ＋ Testing Library（jsdom）  | Vite と設定を共有できる                                                                                         |
+| 遷移   | React Router（data mode）           | URL ごとに読み込み（loader）と送信（action）を持て、読み込み中・送信中・失敗の状態をルーターが持つ              |
+| API    | openapi-fetch ＋ openapi-typescript | OpenAPI から作った型で、パス・引数・応答を検査する。実行時は薄い `fetch` の包みだけ                             |
+| E2E    | Playwright                          | 手元の dev サーバーに当て、スマホの幅（390px）の Chromium で通す                                                |
 
-画面から API を呼ぶ型（openapi-typescript）・画面の遷移・E2E（Playwright）は、最初の機能の issue で入れる。
+## 画面と API のつなぎ方
+
+### 型
+
+```text
+API のコード ──springdoc──> /api/openapi.json ──OpenApiSpecTests──> frontend/src/api/openapi.json ──openapi-typescript──> frontend/src/api/schema.d.ts
+```
+
+- API を変えたら `pnpm api:types` で、`openapi.json` と `schema.d.ts` を書き直してコミットする。契約の変更が PR の差分に載る。
+- ずれは品質ゲートで落ちる: API と `openapi.json` は `OpenApiSpecTests`（api:check）、`openapi.json` と `schema.d.ts` は `tests/api-types.test.ts`（test）。
+- 型を作る openapi-typescript は TypeScript の JS API を使うので、画面（TypeScript 7）ではなく道具（TypeScript 6）の側に置く（`scripts/api-types.ts`）。
+- 画面は `api.GET(...)` などを `call()` で包んで呼ぶ（`frontend/src/api/client.ts`）。失敗は `ApiError`（状態コードと ProblemDetail。届かなければ状態コード 0）で投げる。
+
+### URL
+
+| URL                       | ページ                         | 開く人                         |
+| ------------------------- | ------------------------------ | ------------------------------ |
+| `/`                       | 募集を作る                     | 幹事                           |
+| `/events/:eventId`        | 参加表（募集リンク）           | 参加者（共有された相手も含む） |
+| `/manage/:organizerToken` | 募集を直す・締める（幹事用）   | 幹事                           |
+| `/entries/:entryToken`    | 自分の申込・取り消し（本人用） | 申し込んだ参加者               |
+
+- 置き場は `frontend/src/routes.tsx` の `PATHS`。リンクは `generatePath(PATHS.event, { eventId })` で作る。
+- 幹事用と本人用は、推測できないトークンだけで募集や申込を指す（募集の ID を並べない。トークンを知っていることが権限になる）。
+- トークンを持つ URL を外へ漏らさないよう、`index.html` で Referrer-Policy を `no-referrer` にしている。
+
+### エラーの見せ方
+
+- API はエラーをすべて ProblemDetail（`application/problem+json`）で返す。`type`・`title`・`status` は必ず入る。
+- 画面は `title`・`detail` をそのまま出さない（開発者向けの英語）。状態コードから3つに寄せ、アイコンと色と短い見出しで見せる（`frontend/src/failure.ts`）。
+
+  | 種類        | いつ                                       | やり直し |
+  | ----------- | ------------------------------------------ | -------- |
+  | `not-found` | 画面のパスが無い・API が 404 か 410        | 出さない |
+  | `offline`   | API に届かなかった                         | 出す     |
+  | `broken`    | それ以外（API の 5xx・想定していない応答） | 出す     |
+
+- ページの読み込み（loader）の失敗はルートの `ErrorPage` が受ける。送信（action）の失敗のうち入力や状態の食い違い（400・409 など）は、ルートの `ErrorPage` へ回さず、その場のフォームに出す（中身は ProblemDetail の `type` で分ける）。
 
 ## 手元の環境
 

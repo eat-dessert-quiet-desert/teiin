@@ -1,3 +1,6 @@
 # .gitignore に書いたものは prettier が既定で読む。ここには追跡しているが整形しないものだけを書く。
 pnpm-lock.yaml
 backend/gradle/
+# API の OpenAPI と、そこから作る画面の型（`pnpm api:types` が書く。差は tests/api-types.test.ts と OpenApiSpecTests が見る）
+frontend/src/api/openapi.json
+frontend/src/api/schema.d.ts

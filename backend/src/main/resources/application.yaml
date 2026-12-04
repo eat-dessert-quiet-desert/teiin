@@ -20,6 +20,8 @@ management:
         include: health
 
 springdoc:
+  # 画面の型の元（frontend/src/api/openapi.json）と差を取るので、キーの並びを固定する。
+  writer-with-order-by-keys: true
   api-docs:
     path: /api/openapi.json
   swagger-ui:

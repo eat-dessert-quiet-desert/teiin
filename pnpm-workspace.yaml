@@ -1,2 +1,8 @@
 packages:
   - frontend
+
+peerDependencyRules:
+  allowedVersions:
+    # openapi-typescript は TypeScript 5 を求めるが、使う JS API（ts.factory・printer）は 6.0 にもある。
+    # 作った型が正しいかは tests/api-types.test.ts と画面の型検査が見る。
+    openapi-typescript>typescript: "6"
