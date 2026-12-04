@@ -29,7 +29,7 @@
 | ビルド           | Gradle 9（Kotlin DSL）＋ toolchain | Java の版を `build.gradle.kts` で決め、手元に無ければ Gradle が取ってくる（マシンの Java の版で結果が変わらない）。ビルドのキャッシュと configuration cache で、worktree を並べたときの再ビルドを軽くする |
 | DB アクセス      | `JdbcClient` ＋素の SQL            | 中心になる「申込順を一意に記録し、先頭 N 人を参加確定とみなす」は、ウィンドウ関数・一意索引・条件付き更新で書くのが素直。JPA は SQL を隠し、同時更新の正しさをコードから読み取りにくくする                |
 | マイグレーション | Flyway                             | SQL のファイルをそのまま積む。API の起動時に流れるので、worktree ごとの database も起動するだけで揃う                                                                                                     |
-| DB               | PostgreSQL 18                      | 一意索引・部分索引・`timestamptz`・ウィンドウ関数がそろう。テスト（Testcontainers）と手元（compose）で同じ版を使う                                                                                        |
+| DB               | PostgreSQL 19                      | 一意索引・部分索引・`timestamptz`・ウィンドウ関数がそろう。テスト（Testcontainers）と手元（compose）で同じ版を使う                                                                                        |
 | API の契約       | springdoc-openapi                  | コードから OpenAPI を出す（`/api/openapi.json`）。画面の型をここから作る（最初の機能の issue で入れる）                                                                                                   |
 | null の扱い      | JSpecify ＋ NullAway               | Spring Framework 7 も同じ注釈で書かれている。null になりうる所を型で分け、コンパイルで落とす                                                                                                              |
 | 静的検査         | Error Prone・`-Werror`             | よくある間違いをコンパイルの時点で止める。警告を残さない                                                                                                                                                  |
@@ -61,6 +61,7 @@
 - Node 24（`package.json` の `devEngines.runtime`。`pnpm install` が入れる）と pnpm（`packageManager`）。版はリポジトリが決める。
 - Java は Gradle を起こすための 17 以上が1つあればよい。API を組む Java 25 は toolchain が取ってくる。
 - Docker（compose の PostgreSQL と、API のテストの Testcontainers）。
+- 手元の DB の volume は PostgreSQL のメジャー版ごとに分ける（`db-data-19`）。postgres のイメージは古い版のデータが残る volume では起動しないため。版を上げると空の DB で作り直し、古い volume（例: `teiin_db-data`）は人が `docker volume rm` で消す。
 - 公開はしない。手元の Docker で一式を起こして試す（`docker compose --profile app up --build`）。
 
 ## 道具が2種類ある理由
