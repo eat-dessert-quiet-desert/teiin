@@ -1,0 +1,52 @@
+{
+  "name": "teiin",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24",
+      "onFail": "download"
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "bash scripts/dev.sh",
+    "dev:stop": "bash scripts/dev-stop.sh",
+    "db:up": "docker compose up -d --wait db",
+    "be": "bash scripts/gradle.sh",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --max-warnings 0 --cache-location node_modules/.cache/eslint/ .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:shell": "VITEST_SHELL=1 vitest run --project shell",
+    "gate": "bash scripts/gate.sh",
+    "wt:new": "bash scripts/worktree/create.sh",
+    "wt:setup": "bash scripts/worktree/setup.sh",
+    "wt:rm": "bash scripts/worktree/remove.sh",
+    "wt:prune": "bash scripts/worktree/prune.sh",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "husky": "9.1.7",
+    "lint-staged": "17.6.3",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "unbash": "6.0.5",
+    "vitest": "5.1.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mts,mjs}": "prettier --write",
+    "!(*.{ts,tsx,mts,mjs})": "prettier --write --ignore-unknown"
+  }
+}
