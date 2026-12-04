@@ -80,7 +80,7 @@ API のコード ──springdoc──> /api/openapi.json ──OpenApiSpecTests
 | `/manage/:organizerToken` | 募集を直す・締める（幹事用）   | 幹事                           |
 | `/entries/:entryToken`    | 自分の申込・取り消し（本人用） | 申し込んだ参加者               |
 
-- 置き場は `frontend/src/routes.tsx` の `PATHS`。リンクは `generatePath(PATHS.event, { eventId })` で作る。
+- 置き場は `frontend/src/paths.ts` の `PATHS`（ルートは `routes.tsx`、読み込みと送信は `events.ts`）。リンクは `generatePath(PATHS.event, { eventId })` で作る。
 - 幹事用と本人用は、推測できないトークンだけで募集や申込を指す（募集の ID を並べない。トークンを知っていることが権限になる）。
 - トークンを持つ URL を外へ漏らさないよう、`index.html` で Referrer-Policy を `no-referrer` にしている。
 

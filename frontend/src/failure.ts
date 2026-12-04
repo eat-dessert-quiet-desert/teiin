@@ -18,3 +18,10 @@ export function classify(error: unknown): Failure {
   }
   return "broken";
 }
+
+/** 失敗の見出しと色。アイコンは `FailureIcon`（ui.tsx）。 */
+export const FAILURE_LOOK: Record<Failure, { heading: string; tone: string }> = {
+  "not-found": { heading: "見つかりません", tone: "bg-slate-100 text-slate-500" },
+  offline: { heading: "つながりません", tone: "bg-amber-100 text-amber-600" },
+  broken: { heading: "うまくいきませんでした", tone: "bg-rose-100 text-rose-600" },
+};

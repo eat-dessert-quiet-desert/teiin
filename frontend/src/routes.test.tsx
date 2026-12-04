@@ -8,7 +8,8 @@ import CreateEventPage from "./pages/CreateEventPage.tsx";
 import EntryPage from "./pages/EntryPage.tsx";
 import EventPage from "./pages/EventPage.tsx";
 import ManagePage from "./pages/ManagePage.tsx";
-import { PATHS, routes } from "./routes.tsx";
+import { PATHS } from "./paths.ts";
+import { routes } from "./routes.tsx";
 
 afterEach(cleanup);
 
