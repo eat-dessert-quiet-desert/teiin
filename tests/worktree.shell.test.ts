@@ -99,6 +99,27 @@ describe("名前から決まるもの（lib.sh）", () => {
     expect(lib("wt_parse_name", "test-runner")).toBe("wt|||test-runner");
   });
 
+  it("呼び出し側の IFS が `|` でも、種類付きの名前を分けられる（create.sh の読み方）", () => {
+    const read = (name: string) =>
+      execFileSync(
+        "bash",
+        [
+          "-c",
+          `. "$0"; IFS='|' read -r kind number slug dir <<<"$(wt_parse_name "$1")"; echo "$kind/$number-$slug $dir"`,
+          LIB,
+          name,
+        ],
+        { env: childEnv(), encoding: "utf8", timeout: SCRIPT_TIMEOUT },
+      ).trim();
+    expect(read("chore-6-postgres-19")).toBe("chore/6-postgres-19 6-postgres-19");
+    expect(read("fix/7-wt-kind-name")).toBe("fix/7-wt-kind-name 7-wt-kind-name");
+  });
+
+  it("create.sh は名前を分けてから読む（IFS をコマンド置換に効かせない）", () => {
+    const text = readFileSync(join(REPO_ROOT, "scripts/worktree/create.sh"), "utf8");
+    expect(text).not.toMatch(/^[^#\n]*IFS=[^\n]*<<<\s*"\$\(/m);
+  });
+
   it("database 名は wt_ で始まり、英小文字・数字・_ だけで63バイトに収まる", () => {
     const name = lib("wt_db_name", `12-${"A-b".repeat(40)}`);
     expect(name).toMatch(/^wt_[a-z0-9_]+$/);
