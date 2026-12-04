@@ -274,6 +274,39 @@ describe("片づけ（remove.sh）", () => {
   );
 
   it(
+    "worktree の中から流すと、消さずに本体へ移るよう案内する",
+    () => {
+      const { wt } = repoWithWorktree();
+      const sub = join(wt, "sub");
+      mkdirSync(sub);
+      for (const cwd of [wt, sub]) {
+        const r = rm(cwd, "1-trial");
+        expect(r.status).not.toBe(0);
+        expect(r.stderr).toContain("本体のクローン");
+        expect(existsSync(wt)).toBe(true);
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "フック（stdin の JSON）として中から呼ばれたときは、本体へ移ってから消す",
+    () => {
+      const { wt } = repoWithWorktree();
+      const r = spawnSync("bash", [REMOVE], {
+        cwd: wt,
+        env: childEnv(NO_DB),
+        encoding: "utf8",
+        timeout: SCRIPT_TIMEOUT,
+        input: JSON.stringify({ worktree_path: wt }),
+      });
+      expect(r.stderr).not.toContain("プロセスが動いている");
+      expect(existsSync(wt)).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
     "誰も使っていない worktree は消し、ブランチは残す",
     () => {
       const { main, wt } = repoWithWorktree();

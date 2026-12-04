@@ -65,4 +65,4 @@ gh issue comment <番号> --body-file <一時ファイル>
 「**ここで止まります。<PR の URL> のレビューとマージ（Squash and merge）をお願いします。**」と書いて終える。
 
 マージされた worktree とブランチは、本体のクローンでの `git pull` の後と、次の `pnpm wt:new` の前に自動で片づく（`pnpm wt:prune`）。
-自分で片づけるなら `pnpm dev:stop` の後に `pnpm wt:rm <名前>`。プロセスや未コミットの変更が残っていて消せなければ、理由を書いて残す。
+自分で片づけるなら `pnpm dev:stop` の後に、本体のクローンへ移って `pnpm wt:rm <名前>`（worktree の中からは断られる）。プロセスや未コミットの変更が残っていて消せなければ、理由を書いて残す。

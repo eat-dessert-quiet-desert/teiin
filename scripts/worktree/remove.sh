@@ -22,6 +22,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 say() { echo "wt:rm: $*" >&2; }
 
 target=""
+hook=""
 if [ $# -gt 0 ]; then
   target="$1"
 else
@@ -29,6 +30,7 @@ else
     say "片づける worktree のパスか名前を渡す（例: pnpm wt:rm 12-some-task）"
     exit 2
   }
+  hook=1
   input=$(cat)
   command -v jq >/dev/null || exit 0
   target=$(jq -r '.worktree_path // .path // empty' <<<"$input")
@@ -67,6 +69,19 @@ printf '%s\n' "$registered" | grep -qxF "$path" || {
   say "${path} は本体のクローンなので片づけない"
   exit 1
 }
+
+# 中から流すと、呼んだシェル自身が「中で動いているプロセス」になって 2. で止まる。
+# フックはどこから呼ばれても本体へ移ってから判定し、手で流したときは理由が分かるよう先に断る。
+case "$(pwd -P)/" in
+  "$path"/*)
+    if [ -n "$hook" ]; then
+      cd "$main" || exit 1
+    else
+      say "${path} の中からは片づけられない。本体のクローン（${main}）へ移ってから流す"
+      exit 1
+    fi
+    ;;
+esac
 
 # 1. dev サーバー（cwd がこの worktree の中のものだけ。ポートは持ち主の証明にならない）。
 bash "$HERE/../dev-stop.sh" --root "$path" >&2 || true

@@ -12,7 +12,7 @@ Claude Code と Codex のセッションを1台で並べると、ブランチ・
 | 作る（Codex・手で）  | `pnpm wt:new 12-some-task`。標準出力に出た絶対パスへ移る                                             |
 | 用意をやり直す       | `pnpm wt:setup [<パス>]`（冪等）                                                                     |
 | dev サーバー         | 中で `pnpm dev`（画面と API）。止めるのは `pnpm dev:stop`                                            |
-| 消す                 | `pnpm wt:rm 12-some-task`（ブランチは残る）                                                          |
+| 消す                 | 本体のクローンで `pnpm wt:rm 12-some-task`（ブランチは残る。worktree の中からは断る）                |
 | マージ済みを片づける | 自動（下の「自動の片づけ」）。手で流すなら `pnpm wt:prune --dry-run` で確かめてから `pnpm wt:prune`  |
 
 名前とブランチ: `12-slug` → `feat/12-slug`、`fix-12-slug` → `fix/12-slug`（種類は `feat`・`fix`・`chore`・`docs`・`refactor`・`test`）、
@@ -31,8 +31,9 @@ Claude Code と Codex のセッションを1台で並べると、ブランチ・
 
 ## 消すとき
 
-`pnpm wt:rm` は次の順で、1つでも引っかかれば何も消さずに理由を出す。
+`pnpm wt:rm` は本体のクローンから流す。次の順で、1つでも引っかかれば何も消さずに理由を出す。
 
+0. 手で worktree の中から流したら断る（呼んだシェル自身が中にいるため）。`WorktreeRemove` のフックは本体へ移ってから進む
 1. その worktree の dev サーバーを止める（`.env` のポートで listen していて、cwd がその worktree の中のものだけ）
 2. まだ中で動いているプロセスがあれば、PID を出して止まる
 3. `git worktree remove`（`--force` なし。未コミットの変更か追跡外のファイルがあれば git が断る）
