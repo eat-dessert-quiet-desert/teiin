@@ -1,0 +1,26 @@
+# 接続先と待受ポートは環境変数で渡す（Spring Boot の既定の名前: SPRING_DATASOURCE_URL・SERVER_PORT など）。
+# 手元では `pnpm dev` がリポジトリの頂点の .env を読んで渡す。ここに既定の接続先を書かない
+# （書くと、.env の無い worktree が本体の database を黙って掴む）。
+spring:
+  application:
+    name: teiin
+  threads:
+    virtual:
+      enabled: true
+  jackson:
+    time-zone: UTC
+
+server:
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+springdoc:
+  api-docs:
+    path: /api/openapi.json
+  swagger-ui:
+    path: /api/docs

@@ -1,0 +1,29 @@
+# 依存とビルドの出力
+node_modules/
+dist/
+backend/build/
+backend/.gradle/
+backend/bin/
+*.tsbuildinfo
+
+# 手元の秘密と環境ごとの値（雛形は .env.example）
+.env
+.env.*
+!.env.example
+
+# 個人のメモと使い捨てのスクリプト（コミットしない）
+/scratch/
+
+# エージェントの手元の設定と、タスクごとの worktree
+.claude/settings.local.json
+.claude/worktrees/
+
+# エディタと OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# テストの出力
+test-results/
+playwright-report/

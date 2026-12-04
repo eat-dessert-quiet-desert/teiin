@@ -1,0 +1,11 @@
+# 画面のイメージ（frontend/Dockerfile）の文脈はリポジトリの頂点。要るのは lockfile と frontend だけ。
+**/node_modules
+**/dist
+.git
+.claude
+.codex
+.agents
+backend
+scratch
+.env
+.env.*

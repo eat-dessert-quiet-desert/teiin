@@ -1,0 +1,83 @@
+import net.ltgt.gradle.errorprone.errorprone
+
+plugins {
+    java
+    id("org.springframework.boot") version "4.2.0"
+    id("io.spring.dependency-management") version "1.1.7"
+    id("com.diffplug.spotless") version "8.12.0"
+    id("net.ltgt.errorprone") version "5.2.0"
+}
+
+group = "teiin"
+version = "0.0.1-SNAPSHOT"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
+    runtimeOnly("org.postgresql:postgresql")
+
+    errorprone("com.google.errorprone:error_prone_core:2.53.0")
+    errorprone("com.uber.nullaway:nullaway:0.14.4")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    // 警告を残さない。足すときは理由をここに書いて外す。
+    options.compilerArgs.addAll(listOf("-Xlint:all,-processing", "-Werror"))
+    options.errorprone {
+        disableWarningsInGeneratedCode = true
+        // null を返しうる所と受け取れる所を型で分ける（JSpecify）。Spring Framework 7 も同じ注釈で書かれている。
+        error("NullAway")
+        option("NullAway:AnnotatedPackages", "teiin")
+        option("NullAway:JSpecifyMode", "true")
+    }
+}
+
+tasks.named<JavaCompile>("compileTestJava") {
+    // テストは null を渡して落ちることを確かめる場面があるので、NullAway は本体だけに効かせる。
+    // テストのメソッド名は日本語で書く（何を確かめるかを名前で読ませる）ので、UnicodeInCode もテストでは外す。
+    options.errorprone.disable("NullAway", "UnicodeInCode")
+}
+
+spotless {
+    java {
+        palantirJavaFormat("2.103.0")
+        removeUnusedImports()
+        formatAnnotations()
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    // 手元の時刻帯で通ってしまう日時の不具合を拾うため、テストは UTC で回す。
+    systemProperty("user.timezone", "UTC")
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
