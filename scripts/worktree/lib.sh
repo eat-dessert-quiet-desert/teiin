@@ -69,7 +69,9 @@ wt_is_linked() {
 #   それ以外（サブエージェントの自動名など） → 種類 wt・番号なし（ブランチは wt/<名前>）
 # ディレクトリ名は種類を含めない `<番号>-<slug>`（同じ issue を種類違いで2つ作らないため）。
 wt_parse_name() {
-  local raw="$1" kind="feat" rest k number slug dir
+  # 呼び出し側の IFS に左右されない（`IFS='|' read … <<<"$(wt_parse_name …)"` では IFS がここまで効き、
+  # `$WT_KINDS` が空白で分かれなくなって、種類付きの名前がすべて wt/ に落ちた）。
+  local IFS=$' \t\n' raw="$1" kind="feat" rest k number slug dir
   raw=${raw#/}
   rest=$raw
   for k in $WT_KINDS; do
