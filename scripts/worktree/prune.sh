@@ -8,8 +8,10 @@
 #
 # 消すのは次を**全部**満たすブランチだけ（1つでも外れたら残し、理由を出す）:
 #   1. そのブランチを head にした PR が MERGED（squash / rebase merge もあるので git branch --merged では判定できない）
-#   2. ローカルのブランチの先頭が、その PR の head のコミットと同じ（マージ後に足したコミットがあれば残す）
-#   3. origin にブランチが残っているなら、その先頭も同じ
+#   2. ローカルのブランチの先頭が、その PR の head の祖先（同じも含む）＝手元のコミットがすべて PR に入っている
+#      （マージ後に足したコミットがあれば残す）。「同じ」で比べないのは、PR 画面の「Update branch」で GitHub 側に
+#      main のマージコミットが足され、手元はその分だけ遅れたままマージされるため。PR の head が手元に無ければ取ってくる
+#   3. origin にブランチが残っているなら、その先頭も PR の head の祖先（マージ後に消えていれば見ない）
 #   4. worktree があるなら、中で動いているプロセスが無い（dev サーバー・開いたままのセッションやターミナル）
 #   5. worktree があるなら、未コミットの変更も追跡外のファイルも無い（git worktree remove が断る形。
 #      **remove.sh に任せず、ここで先に見る**。任せると dry-run が「消す予定」と出し、実際は消えない）
@@ -109,6 +111,14 @@ flush || {
   exit 1
 }
 
+# PR の head のコミットを手元に揃える。「Update branch」で GitHub 側に足されたマージコミットは手元に無いので、
+# PR の ref から取る。--no-fetch でも取る（省くのは origin/* の取り直しで、これは手元に無いときだけの1本）。
+pr_head_here() { # <head の SHA> <PR 番号>
+  g cat-file -e "$1^{commit}" 2>/dev/null && return 0
+  g fetch --quiet --no-tags --no-write-fetch-head origin "refs/pull/$2/head" </dev/null 2>/dev/null
+  g cat-file -e "$1^{commit}" 2>/dev/null
+}
+
 # いま worktree が持っているブランチ（`<ブランチ><TAB><パス>`）。
 worktrees=$(g worktree list --porcelain | awk '
   /^worktree / { path = substr($0, 10) }
@@ -130,13 +140,30 @@ while IFS= read -r b <&3; do
   [ -n "$prs" ] || continue
 
   sha=$(g rev-parse "refs/heads/$b")
-  pr=$(printf '%s\n' "$prs" | awk -F'\t' -v s="$sha" '$1 == s { print $2; exit }')
+  pr=""
+  head=""
+  unfetched=""
+  while IFS=$'\t' read -r oid num; do
+    if ! pr_head_here "$oid" "$num"; then
+      unfetched="${unfetched} #${num}"
+      continue
+    fi
+    if g merge-base --is-ancestor "$sha" "$oid"; then
+      pr=$num
+      head=$oid
+      break
+    fi
+  done <<<"$prs"
   if [ -z "$pr" ]; then
-    keep "$b" "マージ済みの PR の head より後にコミットがある"
+    if [ -n "$unfetched" ]; then
+      keep "$b" "マージ済みの PR（${unfetched# }）の head を origin から取れず、手元のコミットが PR に入っているか確かめられない"
+    else
+      keep "$b" "手元にマージ済みの PR に入っていないコミットがある"
+    fi
     continue
   fi
-  if g show-ref --verify --quiet "refs/remotes/origin/$b" && [ "$(g rev-parse "refs/remotes/origin/$b")" != "$sha" ]; then
-    keep "$b" "origin の ${b} が PR の head と違う"
+  if g show-ref --verify --quiet "refs/remotes/origin/$b" && ! g merge-base --is-ancestor "refs/remotes/origin/$b" "$head"; then
+    keep "$b" "origin の ${b} にマージ済みの PR に入っていないコミットがある"
     continue
   fi
 
