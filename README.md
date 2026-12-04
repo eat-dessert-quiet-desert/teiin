@@ -32,6 +32,8 @@ pnpm dev        # PostgreSQL を起こし、画面（http://localhost:5173）と
 pnpm dev:stop   # この作業場所の dev サーバーだけを止める
 pnpm gate       # push の前と CI で回す品質ゲート（画面・API・道具のテストと検査）
 pnpm be check   # API だけ（Gradle の check）
+pnpm api:types  # API を変えたら、画面の型（OpenAPI から作る）を書き直す
+pnpm e2e        # 画面を通しで確かめる（Playwright。dev サーバーが無ければ立てる）
 ```
 
 並行して作業するときは、タスクごとに worktree を作る（`pnpm wt:new 12-some-task`）。

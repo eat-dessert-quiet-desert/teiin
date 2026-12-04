@@ -76,6 +76,12 @@ tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     // 手元の時刻帯で通ってしまう日時の不具合を拾うため、テストは UTC で回す。
     systemProperty("user.timezone", "UTC")
+    // 画面の型の元（OpenAPI）。API とずれていれば OpenApiSpecTests が落ちる。`-PopenapiUpdate` で回すと書き直す
+    // （`pnpm api:types` が使う）。ファイルを入力に数え、手で書き換えたときもテストを回し直させる。
+    // 置き場は相対パスで渡す（テストは backend/ で動く。絶対パスだと worktree ごとにキャッシュが分かれる）。
+    inputs.files("../frontend/src/api/openapi.json").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("teiin.openapi.spec", "../frontend/src/api/openapi.json")
+    systemProperty("teiin.openapi.update", providers.gradleProperty("openapiUpdate").isPresent)
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

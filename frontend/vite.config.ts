@@ -19,6 +19,8 @@ export default defineConfig(({ mode }) => {
       proxy: { "/api": `http://localhost:${apiPort}` },
     },
     test: {
+      // e2e/ は Playwright が回す（`pnpm e2e`）。
+      include: ["src/**/*.test.{ts,tsx}"],
       environment: "jsdom",
       env: { TZ: "UTC" },
     },
