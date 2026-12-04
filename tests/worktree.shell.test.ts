@@ -1,0 +1,470 @@
+/**
+ * タスクごとの git worktree の作る・消す仕掛け（scripts/worktree/・scripts/dev-stop.sh・.husky/post-merge）を固定する。
+ *
+ * **このリポジトリ自身には当てない。** 毎回、一時ディレクトリに git リポジトリと worktree を作り、cwd をそこに固定する
+ * （判定を間違えたスクリプトが、テストを走らせている worktree を消すのを防ぐ）。
+ * GitHub と DB には繋がない。gh は PR の一覧を返すだけの偽物、docker は存在しないコンテナ名で「繋がらない」にする。
+ */
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { childEnv } from "./lib/child-env.ts";
+import { REPO_ROOT } from "./lib/sources.ts";
+
+const LIB = join(REPO_ROOT, "scripts/worktree/lib.sh");
+const ENV_INIT = join(REPO_ROOT, "scripts/worktree/env-init.sh");
+const REMOVE = join(REPO_ROOT, "scripts/worktree/remove.sh");
+const PRUNE = join(REPO_ROOT, "scripts/worktree/prune.sh");
+const DEV_STOP = join(REPO_ROOT, "scripts/dev-stop.sh");
+const POST_MERGE = join(REPO_ROOT, ".husky/post-merge");
+const NO_DB = { WT_DB_CONTAINER: "wt_fixture_container_absent" };
+/** スクリプトは中で lsof（全プロセスの走査）と sleep を使うので、ほかのテストより長く待つ。 */
+const SCRIPT_TIMEOUT = 20_000;
+const TEST_TIMEOUT = 30_000;
+
+/** 本体の .env に入っている想定の、出力してはいけない値（形だけ鍵に似せない）。 */
+const SECRET_VALUE = "fixture-secret-must-never-be-printed";
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-C", cwd, ...args], {
+    env: childEnv(),
+    encoding: "utf8",
+    timeout: SCRIPT_TIMEOUT,
+  }).trim();
+}
+
+function lib(fn: string, ...args: string[]): string {
+  return execFileSync("bash", ["-c", `. "$0"; ${fn} "$@"`, LIB, ...args], {
+    env: childEnv(),
+    encoding: "utf8",
+    timeout: SCRIPT_TIMEOUT,
+  }).trim();
+}
+
+function inDir(cwd: string, cmd: string, args: string[], extra: Record<string, string> = {}) {
+  const r = spawnSync(cmd, args, { cwd, env: childEnv(extra), encoding: "utf8", timeout: SCRIPT_TIMEOUT });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+/** 本体と、追加の worktree（feat/1-trial）を1つ作る。 */
+function repoWithWorktree(name = "1-trial", branch = "feat/1-trial") {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "teiin-wt-")));
+  const main = join(base, "app");
+  execFileSync("git", ["init", "-q", "-b", "main", main], { env: childEnv(), timeout: SCRIPT_TIMEOUT });
+  writeFileSync(join(main, "README.md"), "x\n");
+  writeFileSync(join(main, ".gitignore"), ".env\n.claude/worktrees/\n");
+  git(main, "add", ".");
+  git(main, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "-m", "init");
+  const wt = addWorktree(main, name, branch);
+  return { main, wt };
+}
+
+function addWorktree(main: string, name: string, branch: string): string {
+  const wt = join(main, ".claude", "worktrees", name);
+  git(main, "worktree", "add", "-q", "-b", branch, wt);
+  return wt;
+}
+
+/** 本体の .env（本体の待受ポートと database を指す行・出力してはいけない値を含む）。 */
+function writeMainEnv(main: string) {
+  writeFileSync(
+    join(main, ".env"),
+    [
+      "WEB_PORT=5173",
+      "SERVER_PORT=8080",
+      "DB_PORT=5432",
+      "SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/teiin",
+      "SPRING_DATASOURCE_USERNAME=teiin",
+      "SPRING_DATASOURCE_PASSWORD=teiin",
+      `SOME_API_KEY=${SECRET_VALUE}`,
+      "",
+    ].join("\n"),
+  );
+}
+
+const envOf = (dir: string) => readFileSync(join(dir, ".env"), "utf8");
+const valueOf = (env: string, key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(env)?.[1];
+
+describe("名前から決まるもの（lib.sh）", () => {
+  it("名前の形からブランチの種類・番号・ディレクトリ名を決める", () => {
+    expect(lib("wt_parse_name", "12-some-task")).toBe("feat|12|some-task|12-some-task");
+    expect(lib("wt_parse_name", "fix-12-bug")).toBe("fix|12|bug|12-bug");
+    expect(lib("wt_parse_name", "chore/3-ci")).toBe("chore|3|ci|3-ci");
+    expect(lib("wt_parse_name", "docs-4-Read-Me")).toBe("docs|4|read-me|4-read-me");
+    expect(lib("wt_parse_name", "12")).toBe("feat|12||12");
+    expect(lib("wt_parse_name", "agent-a1b2")).toBe("wt|||agent-a1b2");
+    expect(lib("wt_parse_name", "test-runner")).toBe("wt|||test-runner");
+  });
+
+  it("database 名は wt_ で始まり、英小文字・数字・_ だけで63バイトに収まる", () => {
+    const name = lib("wt_db_name", `12-${"A-b".repeat(40)}`);
+    expect(name).toMatch(/^wt_[a-z0-9_]+$/);
+    expect(name.length).toBeLessThanOrEqual(63);
+  });
+
+  it("スロットごとのポートは本体の既定（5173・8080）と重ならない", () => {
+    expect(lib("wt_slot_ports", "1")).toBe("5201 8101");
+    expect(lib("wt_slot_ports", "99")).toBe("5299 8199");
+  });
+
+  it(
+    "置き場は worktree の中から呼んでも本体基準で、探すのは登録から",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      expect(lib("wt_home", wt)).toBe(join(main, ".claude", "worktrees"));
+      expect(lib("wt_find", "1-trial", main)).toBe(wt);
+      expect(lib("wt_find", "9-absent", main)).toBe("");
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "wt_owns は、本体から見たときだけ置き場の中を他人として除く",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const owns = (root: string, cwd: string) =>
+        spawnSync("bash", ["-c", `. "$0"; wt_owns "$1" "$2"`, LIB, root, cwd], {
+          env: childEnv(),
+          timeout: SCRIPT_TIMEOUT,
+        }).status;
+      expect(owns(main, join(main, "backend"))).toBe(0);
+      expect(owns(main, join(wt, "backend"))).toBe(1);
+      expect(owns(wt, join(wt, "backend"))).toBe(0);
+      expect(owns(wt, main)).toBe(1);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe("worktree の .env（env-init.sh）", () => {
+  const init = (wt: string) => inDir(wt, "bash", [ENV_INIT, "--root", wt]);
+
+  it(
+    "本体の .env を写し、待受ポートと DB の接続先だけをこの worktree のものに差し替える。値は出力しない",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      writeMainEnv(main);
+      const r = init(wt);
+      expect(r.status).toBe(0);
+      const env = envOf(wt);
+      expect(valueOf(env, "SPRING_DATASOURCE_URL")).toBe("jdbc:postgresql://localhost:5432/wt_1_trial");
+      expect(env).not.toContain("localhost:5432/teiin");
+      expect(env).not.toMatch(/^WEB_PORT=5173$/m);
+      expect(env).not.toMatch(/^SERVER_PORT=8080$/m);
+      expect(valueOf(env, "SOME_API_KEY")).toBe(SECRET_VALUE);
+      expect(r.stdout + r.stderr).not.toContain(SECRET_VALUE);
+      expect(r.stdout + r.stderr).not.toContain("SPRING_DATASOURCE_PASSWORD");
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "2本目の worktree は、1本目とポートが重ならない",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      writeMainEnv(main);
+      const second = addWorktree(main, "2-other", "feat/2-other");
+      expect(init(wt).status).toBe(0);
+      expect(init(second).status).toBe(0);
+      const [a, b] = [envOf(wt), envOf(second)];
+      expect(valueOf(a, "WEB_PORT")).not.toBe(valueOf(b, "WEB_PORT"));
+      expect(valueOf(a, "SERVER_PORT")).not.toBe(valueOf(b, "SERVER_PORT"));
+      expect(valueOf(b, "SPRING_DATASOURCE_URL")).toMatch(/\/wt_2_other$/);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "いま listen されているポートは選ばない",
+    async () => {
+      const { main, wt } = repoWithWorktree();
+      writeMainEnv(main);
+      const server: Server = createServer();
+      await new Promise<void>((resolve) => server.listen(5201, "127.0.0.1", resolve));
+      try {
+        expect(init(wt).status).toBe(0);
+        expect(valueOf(envOf(wt), "WEB_PORT")).not.toBe("5201");
+      } finally {
+        server.close();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "範囲が埋まっていたら .env を書かずに異常終了する（既定のポートへ落とさない）",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      writeMainEnv(main);
+      const other = addWorktree(main, "2-other", "feat/2-other");
+      writeFileSync(join(other, ".env"), "WEB_PORT=5201\nSERVER_PORT=8101\n");
+      const r = inDir(wt, "bash", [ENV_INIT, "--root", wt], { WT_SLOT_LAST: "1" });
+      expect(r.status).not.toBe(0);
+      expect(existsSync(join(wt, ".env"))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "既にある .env は上書きせず、足りないキーだけを足す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      writeMainEnv(main);
+      writeFileSync(join(wt, ".env"), "WEB_PORT=5207\nMY_OWN=keep\n");
+      expect(init(wt).status).toBe(0);
+      const env = envOf(wt);
+      expect(env).toMatch(/^WEB_PORT=5207$/m);
+      expect(env).toMatch(/^MY_OWN=keep$/m);
+      expect(valueOf(env, "SERVER_PORT")).toMatch(/^81\d\d$/);
+      expect(valueOf(env, "SPRING_DATASOURCE_URL")).toMatch(/\/wt_1_trial$/);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "本体のクローンでは何も書かない",
+    () => {
+      const { main } = repoWithWorktree();
+      writeMainEnv(main);
+      const before = envOf(main);
+      expect(init(main).status).not.toBe(0);
+      expect(envOf(main)).toBe(before);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe("片づけ（remove.sh）", () => {
+  const rm = (cwd: string, target: string) => inDir(cwd, "bash", [REMOVE, target], NO_DB);
+
+  it(
+    "本体のクローンと、登録されていないパスは片づけない",
+    () => {
+      const { main } = repoWithWorktree();
+      expect(rm(main, main).status).not.toBe(0);
+      expect(existsSync(main)).toBe(true);
+      const stray = join(main, ".claude", "worktrees", "9-stray");
+      mkdirSync(stray, { recursive: true });
+      expect(rm(main, stray).status).not.toBe(0);
+      expect(existsSync(stray)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "中でまだプロセスが動いていれば消さず、PID を出す",
+    async () => {
+      const { main, wt } = repoWithWorktree();
+      const child = spawn("sleep", ["30"], { cwd: wt, stdio: "ignore", env: childEnv() });
+      try {
+        await new Promise((r) => child.once("spawn", r));
+        const r = rm(main, wt);
+        expect(r.status).not.toBe(0);
+        expect(r.stderr).toContain("プロセスが動いている");
+        expect(r.stderr).toContain(String(child.pid));
+        expect(existsSync(wt)).toBe(true);
+      } finally {
+        child.kill();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "誰も使っていない worktree は消し、ブランチは残す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      rm(main, wt);
+      expect(existsSync(wt)).toBe(false);
+      expect(git(main, "branch", "--list", "feat/1-trial")).toContain("feat/1-trial");
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "名前で渡しても、登録から探して消す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      rm(main, "1-trial");
+      expect(existsSync(wt)).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it("--force を付けず、database は名前で1つだけ消す", () => {
+    const text = readFileSync(REMOVE, "utf8");
+    expect(text).not.toMatch(/^[^#\n]*worktree remove[^\n]*--force/m);
+    const drops = [...text.matchAll(/wt_psql "(DROP DATABASE[^"]*)"/g)].map((m) => m[1]);
+    expect(drops).toEqual(["DROP DATABASE IF EXISTS ${db} WITH (FORCE)"]);
+  });
+});
+
+describe("dev サーバーの停止（dev-stop.sh）", () => {
+  it(
+    "ポートを使っているのが別の作業場所のプロセスなら止めない",
+    async () => {
+      const { wt } = repoWithWorktree();
+      const server: Server = createServer();
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      writeFileSync(join(wt, ".env"), `WEB_PORT=${port}\n`);
+      try {
+        const r = inDir(wt, "bash", [DEV_STOP, "--root", wt]);
+        expect(r.status).toBe(0);
+        expect(r.stderr).toContain("止めない");
+        expect(server.listening).toBe(true);
+      } finally {
+        server.close();
+      }
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe("マージ済みの片づけ（prune.sh）", () => {
+  /** PR の一覧を返すだけの偽の gh。 */
+  function prune(cwd: string, prs: { branch: string; oid: string }[], args: string[] = [], extra = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "teiin-wt-prune-gh-"));
+    const nodes = prs.map((p, i) => ({ number: i + 1, headRefName: p.branch, headRefOid: p.oid }));
+    writeFileSync(join(dir, "prs.json"), JSON.stringify({ data: { repository: { b0: { nodes } } } }));
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\ncat "${dir}/prs.json"\n`, { mode: 0o755 });
+    return inDir(cwd, "bash", [PRUNE, "--no-fetch", ...args], { ...NO_DB, WT_GH: join(dir, "gh"), ...extra });
+  }
+
+  it(
+    "--dry-run は何も消さない",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const r = prune(main, [{ branch: "feat/1-trial", oid: git(main, "rev-parse", "feat/1-trial") }], ["--dry-run"]);
+      expect(r.stderr).toContain("消す予定: worktree");
+      expect(existsSync(wt)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "マージ済みで誰も使っていなければ、worktree とブランチを消して戻し方を出す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const sha = git(main, "rev-parse", "feat/1-trial");
+      const r = prune(main, [{ branch: "feat/1-trial", oid: sha }]);
+      expect(existsSync(wt)).toBe(false);
+      expect(git(main, "branch", "--list", "feat/1-trial")).toBe("");
+      expect(r.stderr).toContain(`git branch feat/1-trial ${sha}`);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "マージ後に足したコミットがあれば残す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const merged = git(main, "rev-parse", "feat/1-trial");
+      git(wt, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "later");
+      const r = prune(main, [{ branch: "feat/1-trial", oid: merged }]);
+      expect(r.stderr).toContain("残す feat/1-trial");
+      expect(existsSync(wt)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "追跡外のファイルがある worktree は、dry-run でも「消す予定」にせず残すと出す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      writeFileSync(join(wt, "notes.md"), "x\n");
+      const prs = [{ branch: "feat/1-trial", oid: git(main, "rev-parse", "feat/1-trial") }];
+      for (const args of [["--dry-run"], []]) {
+        const r = prune(main, prs, args);
+        expect(r.stderr).toContain("残す feat/1-trial");
+        expect(r.stderr).toContain("notes.md");
+        expect(existsSync(wt)).toBe(true);
+      }
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "GitHub に問い合わせられなければ何も消さない",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const r = inDir(main, "bash", [PRUNE, "--no-fetch"], { ...NO_DB, WT_GH: "false" });
+      expect(r.status).not.toBe(0);
+      expect(existsSync(wt)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+});
+
+describe("post-merge", () => {
+  const hook = (cwd: string, extra: Record<string, string> = {}) =>
+    inDir(cwd, "sh", ["-e", POST_MERGE], { CI: "", SKIP_WT_PRUNE: "", ...extra });
+  const log = (main: string) => join(main, ".git", "wt-prune.log");
+
+  async function waitFor(main: string, text: string): Promise<string> {
+    for (let i = 0; i < 100; i++) {
+      const s = existsSync(log(main)) ? readFileSync(log(main), "utf8") : "";
+      if (s.includes(text)) return s;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return existsSync(log(main)) ? readFileSync(log(main), "utf8") : "";
+  }
+
+  it(
+    "worktree の中では何もしない",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      expect(hook(wt).status).toBe(0);
+      expect(existsSync(log(main))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "SKIP_WT_PRUNE=1 なら本体でも片づけを起動しない",
+    () => {
+      const { main } = repoWithWorktree();
+      // 裏で起動してしまった場合も、ログができる前に検査を通過しないよう終了時に待つ。
+      const r = inDir(main, "sh", ["-ec", 'trap wait EXIT; . "$0"', POST_MERGE], { CI: "", SKIP_WT_PRUNE: "1" });
+      expect(r.status).toBe(0);
+      expect(existsSync(log(main))).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "片づけの終わりを待たずに抜け、結果はログに残る",
+    async () => {
+      const { main } = repoWithWorktree();
+      // 遅い片づけの代わり。標準出力の付け替え忘れがあれば spawnSync がその分待つ＝エディタの pull が待つのと同じ。
+      mkdirSync(join(main, "scripts", "worktree"), { recursive: true });
+      writeFileSync(join(main, "scripts", "worktree", "prune.sh"), "sleep 3\necho slow-prune-done\n");
+      const started = Date.now();
+      expect(hook(main).status).toBe(0);
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(await waitFor(main, "slow-prune-done")).toContain("slow-prune-done");
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "片づけを利用者のシェル経由で起こす（gh のアカウントの切り替えを通す）",
+    async () => {
+      const { main } = repoWithWorktree();
+      mkdirSync(join(main, "scripts", "worktree"), { recursive: true });
+      writeFileSync(join(main, "scripts", "worktree", "prune.sh"), 'echo "gh=$GH_CONFIG_DIR"\n');
+      // ~/.zshenv の代わり。シェルが起動時に環境を整え、渡されたコマンドを流す。
+      const userShell = join(main, "user-shell");
+      writeFileSync(userShell, '#!/bin/sh\nexport GH_CONFIG_DIR=from-user-shell\nexec /bin/sh "$@"\n', {
+        mode: 0o755,
+      });
+      expect(hook(main, { SHELL: userShell }).status).toBe(0);
+      expect(await waitFor(main, "gh=")).toContain("gh=from-user-shell");
+    },
+    TEST_TIMEOUT,
+  );
+});
