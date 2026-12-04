@@ -61,6 +61,7 @@
 - Node 24（`package.json` の `devEngines.runtime`。`pnpm install` が入れる）と pnpm（`packageManager`）。版はリポジトリが決める。
 - Java は Gradle を起こすための 17 以上が1つあればよい。API を組む Java 25 は toolchain が取ってくる。
 - Docker（compose の PostgreSQL と、API のテストの Testcontainers）。
+- 手元の DB の volume は PostgreSQL のメジャー版ごとに分ける（`db-data-19`）。postgres のイメージは古い版のデータが残る volume では起動しないため。版を上げると空の DB で作り直し、古い volume（例: `teiin_db-data`）は人が `docker volume rm` で消す。
 - 公開はしない。手元の Docker で一式を起こして試す（`docker compose --profile app up --build`）。
 
 ## 道具が2種類ある理由

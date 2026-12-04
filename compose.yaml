@@ -20,7 +20,9 @@ services:
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - db-data:/var/lib/postgresql
+      # volume は PostgreSQL のメジャー版ごとに分ける。新しい版は、古い版のデータが残る volume では起動しない。
+      # 版を上げたら名前の数字も上げる（tests/postgres-version.test.ts が確かめる）。古い volume は人が消す。
+      - db-data-19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U teiin -d teiin"]
       interval: 2s
@@ -49,4 +51,4 @@ services:
       - api
 
 volumes:
-  db-data:
+  db-data-19:
