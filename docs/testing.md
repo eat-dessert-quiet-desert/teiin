@@ -6,7 +6,7 @@
 
 | 置き場                       | 回し方                                               | 中身                                                                                       |
 | ---------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `backend/src/test/`          | `pnpm be test`（`pnpm be check` は整形と静的検査も） | API。JUnit と Testcontainers の PostgreSQL（`postgres:18-alpine`。compose の db と同じ版） |
+| `backend/src/test/`          | `pnpm be test`（`pnpm be check` は整形と静的検査も） | API。JUnit と Testcontainers の PostgreSQL（`postgres:19-alpine`。compose の db と同じ版） |
 | `frontend/src/**/*.test.tsx` | `pnpm --filter frontend test`                        | 画面の部品。Vitest・Testing Library・jsdom                                                 |
 | `tests/**/*.test.ts`         | `pnpm test`                                          | 道具のロジックと走査テスト（ソースを読んで規約違反を落とすもの）                           |
 | `tests/**/*.shell.test.ts`   | `pnpm test:shell`                                    | フック・worktree・ゲートのスクリプトをシェルごと起こすもの                                 |

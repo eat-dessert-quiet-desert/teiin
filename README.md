@@ -41,6 +41,6 @@ pnpm be check   # API だけ（Gradle の check）
 
 - 画面: React 19・Vite・TypeScript・Tailwind CSS（`frontend/`）
 - API: Java 25・Spring Boot 4・JdbcClient・Flyway（`backend/`）
-- DB: PostgreSQL 18
+- DB: PostgreSQL 19
 
 選んだ理由は [docs/architecture.md](docs/architecture.md)。ドキュメントの一覧は [docs/README.md](docs/README.md)。
