@@ -1,0 +1,52 @@
+# 手元で動かす構成。
+#
+#   開発: `pnpm db:up` で db だけを起こし、API と画面は `pnpm dev` で手元に立てる。
+#   一式: `docker compose --profile app up --build` で db・api・web を起こし、http://localhost:3000 を開く。
+#
+# プロジェクト名を `teiin` に固定している。worktree の中で compose を叩いても別の db が立たず、
+# 本体のクローンと同じコンテナ（teiin-db）を指す。database は worktree ごとに分ける（docs/worktree.md）。
+# 値は手元の開発用だけ。本番の値をここに書かない。
+name: teiin
+
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: teiin-db
+    environment:
+      POSTGRES_DB: teiin
+      POSTGRES_USER: teiin
+      POSTGRES_PASSWORD: teiin
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teiin -d teiin"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    profiles: [app]
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/teiin
+      SPRING_DATASOURCE_USERNAME: teiin
+      SPRING_DATASOURCE_PASSWORD: teiin
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:80"
+    depends_on:
+      - api
+
+volumes:
+  db-data:
