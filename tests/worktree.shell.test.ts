@@ -420,7 +420,90 @@ describe("マージ済みの片づけ（prune.sh）", () => {
       const merged = git(main, "rev-parse", "feat/1-trial");
       git(wt, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "later");
       const r = prune(main, [{ branch: "feat/1-trial", oid: merged }]);
-      expect(r.stderr).toContain("残す feat/1-trial");
+      expect(r.stderr).toContain("残す feat/1-trial: 手元にマージ済みの PR に入っていないコミットがある");
+      expect(existsSync(wt)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  /** 名前とメールを付けて git を流す（フィクスチャでコミットを作る）。 */
+  const gitAs = (cwd: string, ...args: string[]) =>
+    git(cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", ...args);
+
+  /**
+   * PR 画面の「Update branch」の形を作る: main に1つ進めたうえで、手元のブランチの先頭と main のマージコミットを
+   * 作業ツリーに触らずに作り、その SHA（＝マージされた PR の head）を返す。手元のブランチは動かさない。
+   */
+  function updateBranch(main: string, branch: string): string {
+    writeFileSync(join(main, "other.md"), "x\n");
+    gitAs(main, "add", "other.md");
+    gitAs(main, "commit", "-q", "-m", "main が進む");
+    const local = git(main, "rev-parse", branch);
+    return gitAs(main, "commit-tree", "-p", local, "-p", "main", "-m", "Merge branch 'main'", "main^{tree}");
+  }
+
+  it.each([
+    ["origin のブランチが PR の head を指している", true],
+    ["origin のブランチがマージ後に消えている", false],
+  ])(
+    "「Update branch」の後で手元が PR の head より遅れていても、手元のコミットがすべて PR に入っていれば消す（%s）",
+    (_, originKept) => {
+      const { main, wt } = repoWithWorktree();
+      const head = updateBranch(main, "feat/1-trial");
+      if (originKept) git(main, "update-ref", "refs/remotes/origin/feat/1-trial", head);
+      const r = prune(main, [{ branch: "feat/1-trial", oid: head }]);
+      expect(r.stderr).not.toContain("残す feat/1-trial");
+      expect(existsSync(wt)).toBe(false);
+      expect(git(main, "branch", "--list", "feat/1-trial")).toBe("");
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "PR の head が手元に無ければ、origin の PR の ref から取って確かめる",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const origin = join(main, "..", "origin.git");
+      execFileSync("git", ["init", "-q", "--bare", origin], { env: childEnv(), timeout: SCRIPT_TIMEOUT });
+      git(main, "remote", "add", "origin", origin);
+      git(main, "push", "-q", "origin", "main", "feat/1-trial");
+      // GitHub 側でだけ足されたマージコミット（手元のリポジトリには無い）。
+      const github = join(main, "..", "github");
+      execFileSync("git", ["clone", "-q", "-b", "main", origin, github], { env: childEnv(), timeout: SCRIPT_TIMEOUT });
+      const head = updateBranch(github, "origin/feat/1-trial");
+      git(github, "push", "-q", "origin", `${head}:refs/pull/1/head`);
+      expect(() => git(main, "cat-file", "-e", `${head}^{commit}`)).toThrow();
+
+      const r = prune(main, [{ branch: "feat/1-trial", oid: head }]);
+      expect(r.stderr).not.toContain("残す feat/1-trial");
+      expect(existsSync(wt)).toBe(false);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "origin のブランチにマージ済みの PR に入っていないコミットがあれば残す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const head = updateBranch(main, "feat/1-trial");
+      const local = git(main, "rev-parse", "feat/1-trial");
+      const later = gitAs(main, "commit-tree", "-p", local, "-m", "マージ後に push した", `${local}^{tree}`);
+      git(main, "update-ref", "refs/remotes/origin/feat/1-trial", later);
+      const r = prune(main, [{ branch: "feat/1-trial", oid: head }]);
+      expect(r.stderr).toContain(
+        "残す feat/1-trial: origin の feat/1-trial にマージ済みの PR に入っていないコミットがある",
+      );
+      expect(existsSync(wt)).toBe(true);
+    },
+    TEST_TIMEOUT,
+  );
+
+  it(
+    "PR の head を取れなければ、確かめられないと出して残す",
+    () => {
+      const { main, wt } = repoWithWorktree();
+      const r = prune(main, [{ branch: "feat/1-trial", oid: "0123456789abcdef0123456789abcdef01234567" }]);
+      expect(r.stderr).toContain("残す feat/1-trial: マージ済みの PR（#1）の head を origin から取れず");
       expect(existsSync(wt)).toBe(true);
     },
     TEST_TIMEOUT,
